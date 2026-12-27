@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Four groups of US banks, end of 2006</title>
+<style>
+html,body{margin:0;height:100%;background:#05060b;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#over{cursor:grab;touch-action:none}#over:active{cursor:grabbing}
+</style></head><body><canvas id="gl"></canvas><canvas id="over"></canvas>
+<script>/*DATA*/</script>
+<script>/*CLOUD*/</script>
+<script>
+(() => {
+// every point is a bank, placed on the first three components (the first one upwards); distances are computed on all the
+// characteristics. First k-means is repeated with more and more groups, then the chosen number is followed step by step; at the end the banks that failed later
+const D = window.DATA, K = D.counts, COUNT = D.points.length, STEPS = D.loss.length, CHOSEN = D.names.length, SECONDS = 26, TRY = [0.03, 0.34], START = 0.46, END = 0.8, FAILURES = [0.85, 0.95], RED = [255, 60, 70];
+const MORE = [[255, 214, 90], [165, 120, 255], [120, 225, 255], [255, 95, 95], [190, 240, 90], [225, 190, 160]], PAINT = [...COLORS, ...MORE];
+const place = ([a, b, c]) => [b / 100, c / 100, a / 100], points = D.points.map(place), centers = D.centers.map((step) => step.map(place));
+const tried = K.centers.map((groups) => Object.fromEntries(Object.entries(groups).map(([g, center]) => [g, place(center)])));
+// the first steps change much more than the last ones, and take more time
+const moments = [0]; for (let i = 0; i < STEPS; i++) moments.push(moments[i] + 0.35 + 2.4 / (1 + i * 0.55));
+const vertices = new Float32Array(COUNT * 8);
+// the banks that failed light up in the order in which they did
+const failed = D.failed.map((day, i) => [day, i]).filter(([day]) => day >= 0).sort((a, b) => a[0] - b[0]).map(([, i]) => i), last = D.labels[STEPS - 1];
+const sizes = D.names.map((_, g) => [...last].filter((label) => label === String(g)).length);
+const mix = (a, b, f) => a.map((v, j) => lerp(v, b[j], f));
+
+// the banks go from the colors of one division to those of another; a missing division is grey
+const paint = (from, to, f, faded = 0) => {
+  for (let i = 0, o = 0; i < COUNT; i++, o += 8) {
+    const p = points[i], before = from ? PAINT[from[i]] : GREY, after = to ? PAINT[to[i]] : GREY, fresh = from && to && from[i] !== to[i] ? 1 - f : 0, color = mix(mix(before, after, f), GREY, faded);
+    vertices.set([p[0], p[1], p[2], color[0] / 255, color[1] / 255, color[2] / 255, 0.62 + 0.38 * fresh, (4.6 + 3 * fresh) * S * dpr], o);
+  }
+};
+const light = (reached, fading) => {
+  for (let i = 0, o = 6; i < COUNT; i++, o += 8) vertices[o] *= 1 - 0.6 * fading;
+  failed.slice(0, reached).forEach((i) => vertices.set([...RED.map((v) => v / 255), 1, (6 + 5 * Math.sqrt(D.assets[i] / 100)) * S * dpr], i * 8 + 3));
+};
+const threads = (eye, labels, g, center, alpha) => { for (let i = g; i < COUNT; i += 23) if (labels[i] === String(g)) trace([eye.at(points[i]), eye.at(center)], PAINT[g], 0.8 * S, 0.38 * alpha); };
+
+// loss, gap and stability for the numbers of groups tried so far
+const measures = (reached, chosen, alpha) => {
+  [["Loss inside the groups", K.loss, (v) => `${Math.round(100 * v)}%`], ["Gap from banks without groups", K.gap, (v) => v.toFixed(2)], ["Agreement between two halves", K.stability, (v) => v.toFixed(2)]].forEach(([name, values, label], n) => {
+    const left = W * (0.06 + 0.315 * n), right = left + W * 0.265, bottom = H * 0.925, top = H * 0.805, known = values.filter((v) => v !== null), high = Math.max(...known), low = n === 1 ? 0 : Math.min(...known) * 0.9;
+    const at = (i) => [lerp(left, right, i / (values.length - 1)), lerp(bottom, top, (values[i] - low) / (high - low))], shown = values.map((_, i) => i).filter((i) => values[i] !== null && i + 1 <= reached);
+    ctx.globalAlpha = alpha; trace([[left, bottom], [right, bottom]], [140, 155, 200], 1, 0.25 * alpha); text(name, left, H * 0.745, 13, SOFT);
+    values.forEach((_, i) => text(`${i + 1}`, at(i)[0], bottom + 17 * S, 11, chosen > 0 && i + 1 === CHOSEN ? BRIGHT : DIM, chosen > 0 && i + 1 === CHOSEN ? 700 : 400, "center"));
+    if (chosen > 0) { const x = at(CHOSEN - 1)[0]; trace([[x, bottom], [x, lerp(bottom, top - 6 * S, chosen)]], [255, 214, 120], 1.6 * S, 0.8 * alpha, 8); }
+    trace(shown.map(at), [255, 255, 255], 2 * S, alpha, 6); shown.forEach((i) => { ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(...at(i), 2.4 * S, 0, 7); ctx.fill(); });
+    const last = chosen > 0.5 ? CHOSEN - 1 : shown[shown.length - 1]; if (last !== undefined) { const [x, y] = at(last); text(label(values[last]), x + 6 * S, y - 9 * S, 12, BRIGHT, 600); }
+  });
+  ctx.globalAlpha = 1;
+};
+
+// failures of every group, as they add up
+const outcome = (reached, alpha) => {
+  title("Banks that failed", `${reached}`, alpha); ctx.globalAlpha = alpha;
+  const counts = D.names.map((_, g) => failed.slice(0, reached).filter((i) => last[i] === String(g)).length);
+  D.names.forEach((name, g) => {
+    const x = W * (0.06 + 0.235 * g), width = W * 0.2, y = H * 0.9;
+    ctx.fillStyle = rgba(COLORS[g], 1); ctx.beginPath(); ctx.arc(x + 4 * S, H * 0.79 - 4.5 * S, 4 * S, 0, 7); ctx.fill(); text(name, x + 14 * S, H * 0.79, 13, SOFT); text(`${counts[g]}`, x, H * 0.86, 24, BRIGHT, 500);
+    trace([[x, y], [x + width, y]], [140, 155, 200], 4 * S, 0.22 * alpha); if (counts[g]) trace([[x, y], [x + width * counts[g] / sizes[g], y]], RED, 4 * S, alpha, 6);
+    text(`${(100 * counts[g] / sizes[g]).toFixed(1)}% of ${sizes[g].toLocaleString("en-US")} banks`, x, y + 20 * S, 12);
+  });
+  ctx.globalAlpha = 1;
+};
+
+function draw(share, seconds) {
+  const eye = camera(0.35 * Math.sin(seconds * 0.3) - 0.25 + turned, 0.22, W * 0.6, H * 0.47, Math.min(W * 0.04, H * 0.062));
+  if (share < START - 0.04) {
+    const time = clamp((share - TRY[0]) / (TRY[1] - TRY[0]), 0, 0.9999) * tried.length, k = share < TRY[0] ? -1 : Math.floor(time), f = smooth((time - k) / 0.5), chosen = smooth((share - TRY[1] - 0.01) / 0.03), leaving = smooth((share - START + 0.07) / 0.03);
+    // when the number is chosen, the cloud goes back to the division in four and then loses its colors
+    if (chosen > 0) paint(K.labels[tried.length - 1], K.labels[CHOSEN - 1], chosen, leaving); else paint(k > 0 ? K.labels[k - 1] : null, k >= 0 ? K.labels[k] : null, k >= 0 ? f : 0);
+    cloud(vertices, eye); clean();
+    if (k >= 0) {
+      const now = chosen > 0 ? tried[CHOSEN - 1] : tried[k], old = chosen > 0 ? tried[tried.length - 1] : tried[k - 1] || {}, move = chosen > 0 ? chosen : f, labels = chosen > 0 ? K.labels[CHOSEN - 1] : K.labels[k];
+      Object.entries(now).forEach(([g, center]) => { const here = old[g] ? mix(old[g], center, move) : center, size = (old[g] ? 1 : move) * (1 - leaving); if (size > 0.02) { threads(eye, labels, +g, here, move * (1 - leaving)); ball(eye.at(here), 5.5 * S * size, PAINT[g]); } });
+    }
+    const four = chosen > 0.5;
+    title("How many groups?", four ? "4" : k < 0 ? "" : `${k + 1}`);
+    if (k >= 0) measures(chosen > 0 ? 99 : k + 1, chosen, smooth((share - TRY[0]) / 0.02) * (1 - smooth((share - START + 0.06) / 0.02)));
+    return;
+  }
+
+  // k-means step by step, from four random banks
+  const time = clamp((share - START) / (END - START), 0, 1) * moments[STEPS]; let k = 0; while (k < STEPS - 1 && moments[k + 1] <= time) k++;
+  const f = share < START ? 0 : (time - moments[k]) / (moments[k + 1] - moments[k]), color = smooth(f / 0.45), move = k < STEPS - 1 ? smooth((f - 0.45) / 0.55) : 0, now = D.labels[k], old = k ? D.labels[k - 1] : null;
+  const later = smooth((share - FAILURES[0] + 0.02) / 0.03), reached = Math.round(failed.length * clamp((share - FAILURES[0]) / (FAILURES[1] - FAILURES[0]), 0, 1));
+  paint(old, now, share < START ? 0 : color); if (later > 0) light(reached, later); cloud(vertices, eye); clean();
+  centers[0].forEach((_, g) => {
+    const here = mix(centers[k][g], centers[Math.min(k + 1, STEPS - 1)][g], move), path = centers.slice(0, k + 1).map((step) => eye.at(step[g]));
+    ctx.globalAlpha = 1 - later; if (share >= START && later < 1) threads(eye, now, g, here, old ? 1 : color);
+    trace([...path, eye.at(here)], COLORS[g].map((v) => lerp(v, 255, 0.55)), 1.6 * S, 0.9, 5); ball(eye.at(here), 5.5 * S * smooth((share - START + 0.04) / 0.025) * (1 - 0.4 * later), COLORS[g]);
+  });
+  if (later > 0.5) return outcome(reached, smooth(later * 2 - 1));
+  ctx.globalAlpha = 1 - smooth(later * 2);
+  title("K-means with four groups", share < START ? "" : `Step ${k + 1}`, 1 - smooth(later * 2)); ctx.globalAlpha = 1 - smooth(later * 2);
+  // the loss, step by step
+  const [left, top, right, bottom] = [W * 0.06, H * 0.77, W * 0.965, H * 0.925], high = Math.max(...D.loss), low = Math.min(...D.loss), x = (i) => lerp(left, right, i / (STEPS - 1)), y = (v) => lerp(bottom, top, (v - low) / (high - low));
+  trace([[left, bottom], [right, bottom]], [140, 155, 200], 1, 0.25);
+  if (share >= START) {
+    const next = Math.min(k + 1, STEPS - 1), value = lerp(D.loss[k], D.loss[next], move), tip = [lerp(x(k), x(next), move), y(value)];
+    trace([...D.loss.slice(0, k + 1).map((v, i) => [x(i), y(v)]), tip], [255, 255, 255], 2 * S, 1, 7); ball(tip, 3.4 * S, [160, 190, 255]);
+    text(`${Math.round(100 * value)}%`, Math.min(tip[0] + 9 * S, right - 26 * S), tip[1] - 11 * S, 13, BRIGHT, 600);
+  }
+  text("Loss inside the groups", left, bottom + 18 * S, 13, SOFT);
+  ctx.globalAlpha = smooth((share - END) / 0.02) * (1 - smooth(later * 2)); names(D.names.map((name, g) => [name, COLORS[g]]), H * 0.735); ctx.globalAlpha = 1;
+}
+play(draw, SECONDS);
+})();
+</script></body></html>

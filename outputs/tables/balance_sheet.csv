@@ -1,0 +1,14 @@
+side,item,share
+owned,Home loans,0.237532
+owned,Commercial property,0.096256
+owned,Construction loans,0.049629
+owned,Business loans,0.104371
+owned,Consumer loans,0.071538
+owned,Farm and other loans,0.051279
+owned,Securities,0.161597
+owned,Cash,0.039318
+owned,Other assets,0.188480
+sources,Core deposits,0.456345
+sources,Other deposits,0.219308
+sources,Other debts,0.224562
+sources,Capital,0.099786

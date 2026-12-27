@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Principal components of the US banks and failures, 2007–2012</title>
+<style>
+html,body{margin:0;height:100%;background:#05060b;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#over{cursor:grab;touch-action:none}#over:active{cursor:grabbing}
+</style></head><body><canvas id="gl"></canvas><canvas id="over"></canvas>
+<script>/*DATA*/</script>
+<script>/*CLOUD*/</script>
+<script>
+(() => {
+// three characteristics at a time, correlation matrix, eigenvalues, eigenvectors that become axes, and then the failures year by year
+const D = window.DATA, COUNT = D.points.length, SIZE = D.features.length, SECONDS = 25, INTRO = 0.24, CELL = 0.98, SIDE = 7, RED = [255, 40, 50], PALE = [150, 185, 255];
+const AXES = [[255, 214, 120], [180, 135, 255], [130, 225, 255]], ARROWS = [[0, 0, 5.6], [6, 0, 0], [0, 7, 0]], MATRIX = [0.07, 0.19], VALUES = [0.27, 0.35], YEARS = [0.72, 0.96];
+const GROW = [0.4, 0.51, 0.6], SPREAD = [[0.43, 0.51], [0.54, 0.6], [0.63, 0.69]];  // every axis grows, then the banks find their place on it
+const place = ([a, b, c]) => [b / 100, c / 100, a / 100], views = D.views.map((view) => view.points.map(place)), start = views[views.length - 1], points = D.points.map(place), vertices = new Float32Array(COUNT * 8);
+const events = D.failed.map((day, i) => [day, +D.groups[i]]).filter(([day]) => day >= 0).sort((a, b) => a[0] - b[0]);
+const curves = D.names.map((_, g) => { let count = 0; return events.filter((e) => e[1] === g).map(([day]) => [day, ++count]); }), HIGHEST = Math.max(...curves.map((c) => c.length));
+const mix = (a, b, f) => a.map((v, j) => lerp(v, b[j], f)), during = (share, [from, to]) => smooth((share - from) / (to - from));
+
+// every bank lends its point to a cell of the matrix, whose height and color are the correlation
+const shade = (r) => (r > 0.99 ? [255, 228, 165] : r > 0 ? mix([72, 84, 175], [255, 80, 170], Math.min(1, r / 0.55)) : mix([72, 84, 175], [80, 200, 255], Math.min(1, -r / 0.55)));
+const corner = (row, column, r) => [(column - (SIZE - 1) / 2) * CELL, ((SIZE - 1) / 2 - row) * CELL, 0.6 * r - 0.2];
+const cells = points.map((_, i) => {
+  const cell = i % (SIZE * SIZE), n = Math.floor(i / (SIZE * SIZE)), row = Math.floor(cell / SIZE), column = cell % SIZE, r = D.correlation[row][column], at = corner(row, column, r);
+  return { at: [at[0] + ((n % SIDE) / (SIDE - 1) - 0.5) * CELL * 0.86, at[1] + ((Math.floor(n / SIDE) % SIDE) / (SIDE - 1) - 0.5) * CELL * 0.86, at[2]], color: shade(r), alpha: 0.6 + 0.4 * Math.min(1, Math.abs(r) / 0.5), wait: ((i * 0.61803) % 1) * 0.4 };
+});
+
+// the beginning: the same banks on three of their characteristics, then on another three
+const introduce = (share, eye) => {
+  const time = clamp(share / INTRO, 0, 0.9999) * views.length, n = Math.floor(time), f = n ? smooth((time - n) / 0.3) : 1, before = views[Math.max(0, n - 1)], out = smooth((share - INTRO + 0.012) / 0.012);
+  for (let i = 0, o = 0; i < COUNT; i++, o += 8) vertices.set([...mix(before[i], views[n][i], f), PALE[0] / 255, PALE[1] / 255, PALE[2] / 255, 0.6, 4.6 * S * dpr], o);
+  cloud(vertices, eye); clean();
+  ARROWS.map((arrow) => arrow.map((v) => v * 0.86)).forEach((arrow, a) => {
+    const [x, y] = eye.at(arrow), name = D.views[n].names[a]; trace([eye.at(arrow.map((v) => -0.45 * v)), [x, y]], PALE, 1.6 * S, 0.75 * (1 - out), 6);
+    ctx.globalAlpha = f * (1 - out); text(name[0].toUpperCase() + name.slice(1), x + (a === 0 ? 10 : 8) * S, y + (a === 0 ? 2 : 4) * S, 14, BRIGHT, 600); ctx.globalAlpha = 1;
+  });
+  title("Thirteen characteristics, three at a time");
+  // all the characteristics: in evidence the three on the axes, then those already seen
+  let x = W * 0.06; const y = H * 0.9, gap = 15 * S; D.features.forEach((name) => { const on = D.views[n].names.includes(name), seen = D.views.slice(0, n).some((view) => view.names.includes(name)); x += text(name, x, y, 12, on ? "rgb(255,214,120)" : seen ? "rgba(225,232,250,0.95)" : "rgba(130,140,170,0.5)", on ? 700 : 400) + gap; });
+};
+
+function draw(now, seconds) {
+  const share = now < INTRO ? 0 : lerp(MATRIX[0], 1, (now - INTRO) / (1 - INTRO));
+  const flat = during(share, MATRIX), found = during(share, VALUES), axes = GROW.map((from) => during(share, [from, from + 0.045])), spread = SPREAD.map((time) => during(share, time)), later = during(share, [0.69, 0.73]);
+  const day = share < YEARS[0] ? -1 : clamp((share - YEARS[0]) / (YEARS[1] - YEARS[0]), 0, 1) * D.days, above = flat * (1 - spread[0]);
+  const eye = camera(0.26 * Math.sin(seconds * 0.3) - 0.12 - 0.5 * (1 - flat) + 0.62 * above - 0.25 * spread[2] + turned, lerp(0.22, 0.78, above), W * lerp(0.6, 0.52, above), H * lerp(0.47, lerp(0.44, 0.39, found), above), Math.min(W * 0.04, H * 0.062) * (1 - 0.24 * above * found)), lit = []; let o = 0;
+  if (now < INTRO) { introduce(now, eye); return; }
+  const put = (p, color, alpha, size) => { vertices.set([...p, color[0] / 255, color[1] / 255, color[2] / 255, alpha, size * S * dpr], o); o += 8; };
+  const pull = (wait) => smooth(clamp((share - MATRIX[0]) / (MATRIX[1] - MATRIX[0]) * 1.4 - wait, 0, 1)), leave = (wait) => smooth(clamp((share - SPREAD[0][0]) / (SPREAD[0][1] - SPREAD[0][0]) * 1.4 - wait, 0, 1));
+  for (let i = 0; i < COUNT; i++) {
+    if (D.failed[i] >= 0 && D.failed[i] <= day) { lit.push(i); continue; }
+    const cell = cells[i], into = pull(cell.wait), out = leave(cell.wait), end = [points[i][0] * spread[1], points[i][1] * spread[2], points[i][2]];
+    const p = out > 0 ? mix(cell.at, end, out) : mix(start[i], cell.at, into), color = out > 0 ? mix(mix(cell.color, AXES[0], out), COLORS[D.groups[i]], spread[1]) : mix(PALE, cell.color, into);
+    put(p, color, out > 0 ? lerp(lerp(cell.alpha * 0.45, 0.62, out), 0.2, later) : lerp(0.6, cell.alpha, into) * (1 - 0.55 * found), 4.6);
+  }
+  for (const i of lit) { const flash = Math.exp(-(day - D.failed[i]) / 60); put(points[i], mix(RED, [255, 255, 255], 0.7 * flash), 1, 6.5 + 2.4 * Math.cbrt(D.assets[i] / 1000) + 12 * flash); }
+  cloud(vertices, eye); clean();
+
+  // names of the characteristics along the matrix
+  ctx.globalAlpha = smooth((share - 0.17) / 0.03) * (1 - found);
+  if (ctx.globalAlpha > 0) D.features.forEach((name, i) => { const [x, y] = eye.at(corner(i, -0.75, 0)); text(name[0].toUpperCase() + name.slice(1), x, y + 4 * S, 11.5, "rgba(205,214,240,0.95)", 400, "right"); });
+  ctx.globalAlpha = 1;
+
+  // the eigenvalues leave the diagonal of the matrix and line up, from the largest; the first three become the tips of the axes
+  const R = [W * 0.06, H * 0.77, W * 0.965, H * 0.925], top = D.eigenvalues[0], spot = (i) => lerp(R[0] + 30 * S, R[2] - 30 * S, i / (SIZE - 1)), up = (v) => lerp(R[3], R[1] - H * 0.02, v / top), gone = 1 - later;
+  if (found > 0 && gone > 0) {
+    trace([[R[0], R[3]], [R[2], R[3]]], [140, 155, 200], 1, 0.3 * found * gone);
+    ctx.setLineDash([5 * S, 5 * S]); trace(D.chance.map((v, i) => [spot(i), up(v)]), [235, 240, 255], 1.2 * S, 0.6 * found * gone); ctx.setLineDash([]);
+    ctx.globalAlpha = found * gone; text("by chance", spot(SIZE - 1), up(D.chance[SIZE - 1]) - 8 * S, 12, DIM, 400, "right"); ctx.globalAlpha = 1;
+    D.eigenvalues.forEach((value, i) => {
+      const from = eye.at(corner(i, i, 1)), here = mix(from, [spot(i), up(value)], smooth(found * 1.5 - 0.5 * i / SIZE)), color = AXES[i] || PALE, left = i < 3 ? 1 - axes[i] : 1, faint = i < 3 ? 1 : 0.6;
+      trace([[spot(i), R[3]], [spot(i), lerp(R[3], up(value), smooth(found * 2 - 1))]], color, 2.4 * S, 0.75 * faint * gone * (0.35 + 0.65 * left), 6);
+      if (left > 0.02) { ctx.globalAlpha = gone * faint * left; ball(here, (i < 3 ? 5 : 3.4) * S, color); if (i < 3) text(`${Math.round(100 * value / SIZE)}%`, here[0] + 12 * S, here[1] + 2 * S, 14, rgba(color, smooth(found * 3 - 2)), 600); ctx.globalAlpha = 1; }
+    });
+  }
+
+  // the eigenvectors: colored axes through the middle of the cloud
+  const labels = [];
+  ARROWS.forEach((arrow, a) => {
+    const grown = axes[a]; if (grown <= 0) return;
+    const color = AXES[a], tip = eye.at(arrow.map((v) => v * grown)), tail = eye.at(arrow.map((v) => (a ? -0.85 : -0.7) * v * grown)), strength = 1 - 0.35 * later;
+    trace([tail, tip], color, 2 * S, 0.95 * strength, 12); const from = [spot(a), up(D.eigenvalues[a])]; ball(mix(from, tip, grown), 4.6 * S, color);
+    labels.push([`Component ${a + 1}`, later < 0.5 ? D.meanings[a] : "", tip[0] + 18 * S, tip[1] + 4 * S, rgba(color, 1), smooth(grown * 3 - 2) * strength]);
+  });
+
+  labels.forEach((words) => label(...words));
+  title(share < VALUES[0] ? "Correlations" : share < GROW[0] ? "Eigenvalues" : later < 0.5 ? "Principal components" : "Banks that failed");
+
+  // failures added up, group by group
+  const counts = curves.map((curve) => curve.filter(([d]) => d <= day).length);
+  ctx.globalAlpha = spread[1]; names(D.names.map((name, g) => [name, COLORS[g], later > 0.5 ? counts[g] : undefined]), H * 0.735);
+  ctx.globalAlpha = later; if (later <= 0) { ctx.globalAlpha = 1; return; }
+  const x = (d) => lerp(R[0], R[2], d / D.days), y = (v) => lerp(R[3], R[1], v / HIGHEST), when = new Date(Date.UTC(D.years[0], 0, 1) + clamp(day, 0, D.days - 1) * 864e5).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  trace([[R[0], R[3]], [R[2], R[3]]], [140, 155, 200], 1, 0.25);
+  for (let year = D.years[0]; year <= D.years[1]; year++) text(`${year}`, x((Date.UTC(year, 6, 1) - Date.UTC(D.years[0], 0, 1)) / 864e5), R[3] + 18 * S, 12, DIM, 400, "center");
+  curves.forEach((curve, g) => { const line = [[x(0), y(0)]]; curve.slice(0, counts[g]).forEach(([d, n]) => line.push([x(d), y(n - 1)], [x(d), y(n)])); line.push([x(Math.max(0, day)), y(counts[g])]); trace(line, COLORS[g], 2 * S, later, 6); });
+  text(`${counts.reduce((a, b) => a + b)}`, R[2], H * 0.735, 17, BRIGHT, 600, "right"); text(when, W * 0.965, H * 0.078, 17, SOFT, 400, "right"); ctx.globalAlpha = 1;
+}
+play(draw, SECONDS);
+})();
+</script></body></html>

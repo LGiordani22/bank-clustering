@@ -1,0 +1,11 @@
+measure,value
+ward,0.521756
+components_only,0.915582
+without_clipping,0.872240
+without_standardizing,0.458836
+fdic_rand_index,0.256368
+fdic_information,0.335418
+fdic_information_by_chance,0.002311
+group_failures,338.000000
+rule_failures,369.000000
+rule_threshold,7.709126

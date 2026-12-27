@@ -1,0 +1,824 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{natbib}
+\usepackage[section]{placeins}
+\usepackage{tikz}
+\usepackage[colorlinks=true,allcolors=blue]{hyperref}
+\graphicspath{{../outputs/figures/}}
+\setlength{\parindent}{0pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.75}
+\setlength{\parskip}{0.6em}
+\newcommand{\norm}[1]{\lVert #1 \rVert}
+\input{numbers}
+
+\title{Did the banks that failed look alike before the crisis?\\[0.3em]\large A guided reading of bank balance sheets}
+\author{Lorenzo Giordani}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{The question}
+
+Between 2007 and 2012 more than four hundred American banks failed. Did they have something in common \emph{before} the
+crisis, when almost all of them still looked healthy?
+
+This guide takes the balance sheets of all the banks on one day, 31 December 2006. It lets an algorithm divide them into
+groups of similar banks, without telling it what happened later. Only at the end does it look at which banks failed, and
+in which groups they were.
+
+Two methods are used. \emph{K-means} forms the groups. \emph{Principal components} find the few directions in which the
+banks differ most, and make it possible to draw them. Both are simple: most of the work, and most of this guide, is
+about the data. No knowledge of banking or statistics is needed, and the main terms are collected in a glossary at the end.
+Two animations in the repository show the same steps in motion.
+
+\section{What a bank's balance sheet says}
+
+A balance sheet has two sides that are always equal. On one side is what the bank \emph{owns}, its \emph{assets}: mostly
+the loans it has given, which customers will pay back. On the other is where the money comes from: the
+\emph{deposits} of the customers, other debts, and the money of the owners, the \emph{capital}.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.86\textwidth]{balance_sheet}
+\caption{The \Banks{} banks of this study as if they were a single one, at the end of 2006. Total assets are
+\$\TotalAssets{} trillion.}
+\label{fig:sheet}
+\end{figure}
+
+Four questions are enough to read it, and they are the ones that supervisors ask as well.
+
+\textbf{To whom does it lend?} A loan to a family that buys a home, one to a farmer and one to a builder have very
+different risks. A \emph{construction loan} finances houses that do not exist yet: it is paid back only if somebody buys
+them.
+
+\textbf{How much capital does it have?} Suppose that a bank owns 100 dollars, of which 10 are capital and 90 are debts.
+If loans worth 4 dollars are not paid back, the owners lose 4 and the bank survives with 6. If the losses are 12, what
+is left is worth less than the debts, and the bank has failed. Capital is the cushion that absorbs the losses.
+
+\textbf{Who finances it?} Deposits of families and firms of the area usually stay for years. \emph{Brokered deposits}
+are bought through intermediaries from people who look for the highest interest rate: they let a bank grow quickly, but
+they cost more and leave quickly.
+
+\textbf{Does it earn?} Profits are the first defence against losses, before the capital.
+
+\section{The data}\label{sec:data}
+
+\subsection{Where they come from}
+
+In the United States every bank whose deposits are insured must send its balance sheet to the supervisors every quarter.
+The Federal Deposit Insurance Corporation (FDIC), the public agency that insures the deposits, publishes them all, bank
+by bank, together with the list of failures. The data are free and need no registration \citep{FDIC}.
+
+There is no spreadsheet to download by hand. The FDIC has a web address that answers questions: the program writes which
+rows and which columns it wants, and receives them. The script \texttt{download\_data.py} asks three questions
+(Table~\ref{tab:requests}).
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{llrrr}
+\toprule
+ & & \multicolumn{2}{c}{Fields} & Rows \\
+\cmidrule(lr){3-4}
+Table of the FDIC & What was asked for & available & asked for & received \\
+\midrule
+\texttt{financials} & balance sheets of 31 December 2006 & 2,378 & 30 & \AllBanks{} \\
+\texttt{failures} & failures and rescues, 2007--2012 & 21 & 4 & \FailureRows{} \\
+\texttt{history} & banks that disappeared, 2007--2012 & 180 & 5 & \ClosureRows{} \\
+\bottomrule
+\end{tabular}
+\caption{The three requests. A \emph{field} is a column of the table, a \emph{row} is a bank or an event. The fields
+available are those listed in the definitions of the FDIC in December 2026.}
+\label{tab:requests}
+\end{table}
+
+The repository does not contain these files. Whoever runs the script receives them directly from the FDIC.
+
+\subsection{From 2,378 fields to 13 characteristics}
+
+The FDIC offers far more numbers than those used here. Figure~\ref{fig:funnel} shows the path from one to the other.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[box/.style={draw=black!55, rounded corners=2pt, align=center, minimum height=1.55cm, text width=2.75cm,
+  font=\small}, >=stealth]
+\node[box] (a) at (0,0) {\textbf{2,378} fields\\available};
+\node[box] (b) at (4,0) {\textbf{30} fields\\asked for};
+\node[box] (c) at (8,0) {\textbf{14}\\characteristics\\built};
+\node[box, fill=blue!9] (d) at (12,0) {\textbf{13}\\characteristics\\used};
+\draw[->] (a) -- (b); \draw[->] (b) -- (c); \draw[->] (c) -- (d);
+\node[font=\footnotesize, align=center, text width=3.5cm] at (4,-1.6) {7 say which bank it is, 23 are numbers};
+\node[font=\footnotesize, align=center, text width=3.5cm] at (8,-1.6) {ratios, so that small and large banks compare};
+\node[font=\footnotesize, align=center, text width=3.5cm] at (12,-1.6) {costs left out: almost the same as profit};
+\end{tikzpicture}
+\caption{How many numbers there are at every step.}
+\label{fig:funnel}
+\end{figure}
+
+Most of the 2,378 fields are details of the same few items: a loan by its maturity, a deposit by its size, the same
+amount in the last quarter or in the whole year. We asked for the 30 that answer the four questions of the previous
+section. Table~\ref{tab:fields} lists them all.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+Field & What it contains & How it is used \\
+\midrule
+\texttt{CERT} & number of the bank & links the three tables \\
+\texttt{NAME}, \texttt{CITY}, \texttt{STALP} & name, city, state & to recognize a bank \\
+\texttt{ESTYMD} & day on which it opened & description only \\
+\texttt{BKCLASS} & kind of licence & description only \\
+\texttt{SPECGRP} & group given by the FDIC & comparison only (Section~\ref{sec:checks}) \\
+\midrule
+\texttt{ASSET} & total assets & divides all the amounts \\
+\texttt{LNRECONS} & construction loans & \emph{construction} \\
+\texttt{LNRENRES}, \texttt{LNREMULT} & offices and shops; apartment buildings & \emph{commercial property} (sum) \\
+\texttt{LNRERES} & loans on homes for 1--4 families & \emph{homes} \\
+\texttt{LNCI} & loans to firms & \emph{business} \\
+\texttt{LNCON} & cards, cars, other personal loans & \emph{consumer} \\
+\texttt{LNAG}, \texttt{LNREAG} & loans to farmers; loans on farmland & \emph{farm} (sum) \\
+\texttt{SC} & bonds and other securities & \emph{securities} \\
+\texttt{COREDEP} & core deposits & \emph{core deposits} \\
+\texttt{BRO} & brokered deposits & \emph{brokered deposits} \\
+\midrule
+\texttt{RBC1AAJ} & capital over assets (leverage ratio) & \emph{capital}, as received \\
+\texttt{NCLNLSR} & loans no longer paid regularly & \emph{bad loans}, as received \\
+\texttt{ROA} & yearly profit over assets & \emph{profit}, as received \\
+\texttt{NIMY} & interest received minus interest paid & \emph{margin}, as received \\
+\midrule
+\texttt{LNLSNET}, \texttt{DEP}, \texttt{EQ} & net loans, deposits, capital in dollars & to choose the banks (Table~\ref{tab:out}) \\
+\texttt{LIAB}, \texttt{LNLSGR} & debts, loans before expected losses & to check that the numbers add up \\
+\texttt{CHBAL} & cash & Figure~\ref{fig:sheet} only \\
+\texttt{RBC1RWAJ} & Tier 1 ratio, weighted by risk & description only \\
+\bottomrule
+\end{tabular}
+\caption{The 30 fields asked for: 7 that identify the bank and 23 numbers. In italics the characteristic in which each
+field ends up. Amounts are in thousands of dollars.}
+\label{tab:fields}
+\end{table}
+
+The 13 characteristics therefore come from two routes. Nine are \emph{computed} here: an amount divided by the total
+assets of the bank. Four are ratios that the FDIC has \emph{already computed}. All are in per cent. Dividing by the
+assets matters: in dollars, the largest bank would differ from all the others only because it is large. Size is
+deliberately left out, because the question is what kind of business a bank does.
+
+The fourteenth characteristic was the cost of running the bank as a share of its income (field \texttt{EEFFR}). A bank
+with high costs has low profits, and the two moved almost together, with a correlation of $-0.87$. Keeping both would
+have counted the same thing twice, so costs were dropped and the field is no longer requested.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{llrrr}
+\toprule
+Characteristic & Per cent of & Lowest 1\% & Typical bank & Highest 1\% \\
+\midrule
+Capital & average assets & \LowCapital & \MiddleCapital & \HighCapital \\
+Construction & assets & \LowConstruction & \MiddleConstruction & \HighConstruction \\
+Commercial property & assets & \LowCommercialProperty & \MiddleCommercialProperty & \HighCommercialProperty \\
+Homes & assets & \LowHomes & \MiddleHomes & \HighHomes \\
+Business & assets & \LowBusiness & \MiddleBusiness & \HighBusiness \\
+Consumer & assets & \LowConsumer & \MiddleConsumer & \HighConsumer \\
+Farm & assets & \LowFarm & \MiddleFarm & \HighFarm \\
+Securities & assets & \LowSecurities & \MiddleSecurities & \HighSecurities \\
+Bad loans & loans & \LowBadLoans & \MiddleBadLoans & \HighBadLoans \\
+Profit & average assets & \LowProfit & \MiddleProfit & \HighProfit \\
+Margin & assets that earn interest & \LowMargin & \MiddleMargin & \HighMargin \\
+Core deposits & assets & \LowCoreDeposits & \MiddleCoreDeposits & \HighCoreDeposits \\
+Brokered deposits & assets & \LowBrokeredDeposits & \MiddleBrokeredDeposits & \HighBrokeredDeposits \\
+\bottomrule
+\end{tabular}
+\caption{The 13 characteristics. The typical bank is the median: half of the banks have more, half less. One bank in a
+hundred is below the third column and one above the last.}
+\label{tab:characteristics}
+\end{table}
+
+\textbf{And CET1?} Today supervisors look first at the \emph{Common Equity Tier 1} ratio, but it was introduced by the
+Basel~III rules, after the crisis. In 2006 the closest measures were two. The \emph{leverage ratio} divides capital by
+all the assets, and is the one used here. The \emph{Tier 1 ratio} gives each asset a weight: government bonds counted
+little or nothing, most home loans one half, construction loans in full. It is not given to the algorithm, but it is
+useful later to describe the groups.
+
+\subsection{Which banks are left out}
+
+Of the \AllBanks{} institutions, \Banks{} are studied. The other \Excluded{} are not banks in the usual sense, or cannot
+be compared with the others. A bank is studied if it does the two things that banks do: it lends more than 10\% of its
+assets and collects deposits for more than 30\% of them.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lrl}
+\toprule
+Reason & Banks & Why, and who they are \\
+\midrule
+Branches of foreign banks & \OutBranchOfAForeignBank & no capital of their own (Bank of China) \\
+Hardly lend & \OutHardlyLends & they do other work, like keeping securities (State Street) \\
+Hardly collect deposits & \OutHardlyCollectsDeposits & financed in other ways (American Express) \\
+Income missing & \OutIncomeMissing & written as zero in the source (First NB of Jacksboro) \\
+\midrule
+Studied & \Banks & \AssetsStudied{} of the assets of all the banks \\
+\bottomrule
+\end{tabular}
+\caption{Banks left out. If more than one reason applies, the first in the order of the table counts.}
+\label{tab:out}
+\end{table}
+
+The branches of foreign banks are a clear case: a branch is an office of a bank whose balance sheet is in another
+country, so most of the characteristics do not exist for it. Leaving these institutions out does not hide failures: only
+\ExcludedFailed{} of the \Excluded{} failed later.
+
+\subsection{What is missing, extreme or imperfect}
+
+\textbf{Farm loans.} \NoFarmLoans{} savings banks, which filled in a different form, do not report them. They are taken
+as zero. This is reasonable, because they lend mainly for homes (\NoFarmHomes{}\% of the assets in the typical one), but
+it remains an assumption. No other number is missing.
+
+\textbf{Extreme values.} In a year the typical bank earns \MiddleProfit{}\% of its assets; one that had just opened was
+losing \WorstNewProfit{}\%. A few numbers like this would decide the groups by themselves. Values beyond the lowest and
+highest 1\% are therefore brought back to those limits, the first and last column of Table~\ref{tab:characteristics}.
+This changes at least one number of \ClippedBanks{} banks, but \emph{removes none of them}.
+
+\textbf{Two deposits that overlap.} At the time, core deposits were all the deposits collected in the United States
+except the large certificates, above 100,000 dollars. A brokered deposit cut into small pieces was thus counted among
+the core ones too. The two characteristics do not add up to the total, and core deposits look a little more stable than
+they were.
+
+\textbf{Checks.} In every bank studied, assets are equal to debts plus capital, up to rounding of the order of 0.05\%.
+Every bank appears once.
+
+\subsection{What happened later}
+
+The second and third tables say how each bank ended up between 2007 and 2012. They are kept apart, and are opened only
+after the groups have been formed.
+
+The table of failures has \FailureRows{} rows: \FailuresListed{} failures, as many as in the official history of the
+crisis \citep{FDIC2017}, and \Rescues{} cases in which a bank received public help and stayed open. These rescues, among
+which are Bank of America and Citibank, are \emph{not} counted as failures. The table of the banks that disappeared
+gives the reason: a failure, a merger with another bank, or a voluntary closure.
+
+Of the \Banks{} banks studied, \FateFailed{} failed (\FailedShare{}), \FateMerged{} were bought by or merged with
+others, \FateClosed{} closed voluntarily and \FateActive{} were still there at the end of 2012. The other
+\FailedElsewhere{} failures of the table are not among the banks studied: \ExcludedFailed{} are banks left out, and
+\FailedUnlisted{} have no balance sheet at the end of 2006, five of them because they opened in 2007.
+
+\section{How alike are two banks?}\label{sec:distance}
+
+To put similar banks together one has to measure how different they are. The idea is that of the distance between two
+points on a map.
+
+\textbf{One characteristic.} If only construction loans counted, each bank would be a point on a line. The distance is a
+simple difference: a bank with 30\% and one with 10\% are 20 points apart.
+
+\textbf{Two characteristics.} With construction and home loans, each bank is a point on a plane, with two coordinates.
+The distance is given by the theorem of Pythagoras: the differences along the two axes are the short sides of a right
+triangle, and the distance is the long one,
+\[
+  d = \sqrt{(x_1 - y_1)^2 + (x_2 - y_2)^2} .
+\]
+
+\textbf{Three characteristics.} The points are in a room, with length, width and height. There is a third square under
+the root.
+
+\textbf{Thirteen characteristics.} It can no longer be drawn, but nothing changes in the calculation: there are thirteen
+squares instead of two. A bank is a list of $p = 13$ numbers, a \emph{vector} $x = (x_1, \dots, x_p)$, and the
+\emph{Euclidean distance} between two banks is the length, or \emph{norm}, of their difference:
+\[
+  d(x, y) = \norm{x - y} = \sqrt{\sum_{j=1}^{p} (x_j - y_j)^2} .
+\]
+All the characteristics are used \emph{at the same time}. The groups are not formed first by one and then by another.
+
+\subsection{Putting everything on the same scale}
+
+There is a problem. Among the banks, core deposits differ by tens of points and profits by one or two. In the sum of the
+squares the deposits would count for almost everything. For this reason each characteristic is first
+\emph{standardized}:
+\[
+  z_{ij} = \frac{x_{ij} - \bar{x}_j}{s_j} ,
+\]
+where $x_{ij}$ is characteristic $j$ of bank $i$, $\bar{x}_j$ is the average over all the banks and $s_j$ the standard
+deviation, the typical distance from the average. A value of 0 means \emph{like the average bank}; 2 means \emph{two
+typical distances above}. Now a large difference in profits counts as much as a large difference in deposits.
+
+\subsection{Two real banks}
+
+Integrity Bank, near Atlanta, lent mostly to builders. United Bank of Iowa lent mostly to farmers.
+Table~\ref{tab:distance} computes their distance. With construction and homes only, it would be
+$\sqrt{\PairFirst^2 + \PairSecond^2} = \PairDistance{}$. With all the characteristics it is
+$\sqrt{\SquaresSum} = \Distance{}$. Three differences make up most of it: construction, farm loans and brokered
+deposits.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Per cent} & \multicolumn{2}{c}{Standardized} & Squared \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & Integrity & Iowa & Integrity & Iowa & difference \\
+\midrule
+\DistanceRows
+\midrule
+Sum & & & & & \SquaresSum \\
+\bottomrule
+\end{tabular}
+\caption{Distance between two banks at the end of 2006. The construction loans of Integrity Bank are first brought back to
+the limit of \HighConstruction{}\%.}
+\label{tab:distance}
+\end{table}
+
+\section{K-means: how the groups are formed}
+
+\subsection{The idea}
+
+K-means looks for $K$ points, the \emph{centers}, each in the middle of a group of banks. It repeats two steps:
+\begin{enumerate}
+\item every bank goes to the group of its nearest center;
+\item every center moves to the average of the banks that have chosen it.
+\end{enumerate}
+When no bank changes group any more, it stops \citep{Lloyd1982}.
+
+\subsection{By hand, with one characteristic}
+
+Take six invented banks, with construction loans of 1, 2, 4, 20, 24 and 30 per cent, and look for two groups. Start
+badly on purpose, with the first two banks as centers. The \emph{loss} is the sum of the squared distances of the banks
+from their center: the smaller it is, the more alike are the banks in each group.
+
+\begin{table}[!htb]
+\centering
+\begin{tabular}{lllr}
+\toprule
+Step & Centers & Groups & Loss \\
+\midrule
+1 & 1 and 2 & \{1\} and \{2, 4, 20, 24, 30\} & 1,596.0 \\
+2 & 1 and 16 & \{1, 2, 4\} and \{20, 24, 30\} & 286.0 \\
+3 & 2.33 and 24.67 & \{1, 2, 4\} and \{20, 24, 30\} & 55.3 \\
+\bottomrule
+\end{tabular}
+\caption{K-means by hand. At the second step the center 16 is the average of 2, 4, 20, 24 and 30. At the third the groups
+no longer change, and the algorithm stops.}
+\label{tab:hand}
+\end{table}
+
+\subsection{With one and two characteristics, on the real banks}
+
+Figure~\ref{fig:onetwo} does the same with the real banks and three groups. On the left there is only one
+characteristic. The groups are three pieces of a line: banks with few construction loans, with some and with many. The
+borders fall halfway between the centers.
+
+On the right there are two. The groups are three regions of a plane: banks that build, banks that lend for homes and
+banks that do little of either. With the first characteristic alone, the last two would have been confused: this is why
+more than one is used.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{one_and_two}
+\caption{K-means with three groups, as an example. On the left dashed lines are the centers, on the right large circles.
+The colors have nothing to do with the final groups.}
+\label{fig:onetwo}
+\end{figure}
+
+With three characteristics the groups would be regions of a room, and with thirteen they are regions of a space that
+cannot be seen. The rule stays the same: nearest center, then average.
+
+\subsection{In formulas}
+
+Let $z_i$ be the vector of bank $i$, $C_g$ the set of banks in group $g$ and $c_g$ its center. K-means looks for the
+groups and the centers that make the loss as small as possible:
+\[
+  W = \sum_{g=1}^{K} \sum_{i \in C_g} \norm{z_i - c_g}^2 .
+\]
+The square avoids the root and changes nothing in the choice: the nearest center by distance is also the nearest by
+squared distance. Both steps can only lower $W$. The first does so by definition. In the second, with the groups fixed,
+the best center is where the derivative is zero,
+\[
+  \frac{\partial W}{\partial c_g} = -2 \sum_{i \in C_g} (z_i - c_g) = 0
+  \quad \Longrightarrow \quad
+  c_g = \frac{1}{|C_g|} \sum_{i \in C_g} z_i ,
+\]
+which is the average: hence the name \emph{means}. Since the loss never rises and the possible groupings are finite in
+number, sooner or later the algorithm stops.
+
+The loss has a simple meaning. The differences among all the $N$ banks can be split exactly into two parts, inside and
+between the groups:
+\[
+  \underbrace{\sum_{i=1}^{N} \norm{z_i}^2}_{\text{all: } N p}
+  = \underbrace{\sum_{g=1}^{K} \sum_{i \in C_g} \norm{z_i - c_g}^2}_{\text{inside: } W}
+  + \underbrace{\sum_{g=1}^{K} |C_g| \, \norm{c_g}^2}_{\text{between}} .
+\]
+The total is $Np$ because each standardized characteristic has mean 0 and variance 1. From here on the loss is given as
+$W/(Np)$, the share of the differences that remains inside the groups.
+
+\subsection{Where to start}
+
+The result depends on the starting centers: from an unlucky start the algorithm stops at a solution that no single step
+improves, but which is not the best. Out of \TriedStarts{} attempts from four random banks, only \GoodStarts{} arrived
+at the lowest loss; the worst stopped at \WorstStart{} instead of \FinalLoss{}. For this reason every result uses 50
+different starts and keeps the best one. The starting centers are drawn at random too, but banks far from the centers
+already drawn are more likely to be chosen, a rule known as \emph{k-means++} \citep{ArthurVassilvitskii2007}.
+
+One of the starts that arrive at the best solution does so in
+\ShownSteps{} steps. The loss goes from \FirstLoss{} to \SecondLoss{} after a single step, and then falls slowly. At the
+beginning it can be above 100\% because the centers are four banks taken at random, not averages.
+
+\section{How many groups?}\label{sec:count}
+
+K-means does not say how many groups there are: $K$ must be chosen. The loss alone cannot help. It always falls when
+groups are added, and with one group per bank every center would be exactly on its bank: a loss of zero, but no grouping
+at all. A balance is needed between groups that are alike inside and few enough to be useful. Three measures help
+(Figure~\ref{fig:count}).
+
+\textbf{Gap statistic} \citep{TibshiraniWaltherHastie2001}. It corrects exactly this defect. The loss of the data is
+compared with that of \emph{invented data}, built on purpose so that they contain \emph{no groups}:
+\[
+  \text{Gap}(K) = \text{average of } \ln W_{\text{no groups}}(K) - \ln W(K) .
+\]
+Both losses fall when $K$ grows, because k-means cuts even a cloud into pieces where there is nothing to find. The gap
+says how much more the real one falls.
+
+\textbf{How the invented data are made.} They are \CloudSamples{} tables of imaginary banks, each as large as the real
+table. For every table we draw random points from a \emph{normal distribution}: a single cloud, dense in the middle and
+thinner outside, with links between the characteristics like those of the banks. Then the drawn values are replaced by
+the real ones, in the same order: the highest number drawn for construction becomes the highest real value, the second
+becomes the second, and so on. Each characteristic keeps exactly the values of the banks, but they are combined as in a
+single cloud. The average in the formula is over the \CloudSamples{} tables; the silhouette and the stability, which are
+slower, use \FewerSamples{} of them.
+
+The correlations are similar to the real ones, not identical: the typical difference is \CloudDifference{}. The largest
+is between capital and profit, \RealLink{} among the banks and \CloudLink{} in the clouds. That link comes almost only
+from the banks that have just opened, that is, from a group, and a single cloud cannot imitate it.
+
+The authors of the method use simpler invented data, with every value equally likely between the lowest and the highest
+of each characteristic. They also show that the result depends on the shape of these data. With such a box, very
+different from the banks, the gap keeps rising up to \BoxGapCount{} groups, the most we tried, and does not help to
+choose. The comparison used here is more demanding.
+
+\textbf{Silhouette} \citep{Rousseeuw1987}. For each bank, let $a$ be its average distance from the banks of its own
+group and $b$ that from the nearest other group. The silhouette is $(b - a)/\max(a, b)$. It is close to 1 if the bank is
+well inside its group, 0 if it is on the border, negative if it would be better elsewhere.
+
+\textbf{Stability.} The banks are divided at random into two halves, k-means is run on each, and each result is used to
+assign \emph{all} the banks. If the groups are real, the two halves should find the same ones. The agreement is measured
+by the \emph{adjusted Rand index} \citep{HubertArabie1985}. It looks at all the pairs of banks and counts how often the
+two results agree on whether to put them together:
+\[
+  \text{ARI} = \frac{\text{agreement} - \text{agreement expected by chance}}
+  {\text{highest agreement} - \text{agreement expected by chance}} .
+\]
+It is 1 if the two results are identical and about 0 if they agree only by chance. The idea of choosing the number of
+groups by comparing two halves of the data is found, in a more refined form, in \citet{LangeRothBraunBuhmann2004}.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.9\textwidth]{number_of_groups}
+\caption{The loss and the three measures. In grey, the average of the same calculation on \FewerSamples{} clouds without groups. The dashed line is the
+choice made.}
+\label{fig:count}
+\end{figure}
+
+\textbf{Who decides, then?} The number was not fixed in advance. K-means was repeated with two, three, and so on up to
+ten groups, and each result was measured. The measures, however, \emph{do not agree}. Gap and silhouette are highest
+with \BestGapCount{} groups, although for the gap nine are practically the same (\BestGap{} and \NineGap{}). The rule
+proposed by its authors, the smallest number whose gap is not clearly exceeded by the next one, gives \RuleGapCount{} as
+well. Stability is \Stability{} up to four groups, collapses to \FiveStability{} with five, and rises again to
+\SevenStability{} with seven.
+
+We chose \textbf{four}: up to there the groups do not depend on which banks one looks at, and on clouds without groups
+the same stability would be only \CloudStability{}. The numbers narrow the choice, but the last word is a judgement. It
+was made \emph{before} looking at the failures. The view with eight groups is described in Section~\ref{sec:checks}.
+
+One more thing must be said clearly. A silhouette of \Silhouette{} is low, and clouds without groups reach
+\CloudSilhouette{}. The banks are not separate islands: they form one large cloud with denser regions, and the groups
+fade into one another. K-means draws borders where in reality there are gradual changes.
+
+\section{The four groups}
+
+Every bank studied belongs to one group, and only one: k-means leaves nobody out. Each is checked to be in the group
+with the nearest center. For \Borderline{} banks, however, a second center is almost as near, less than 5\% farther
+away: they could easily have been in another group.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.88\textwidth]{profiles}
+\caption{Medians of each group. The color says how far the group is from the average bank: red above, blue below.}
+\label{fig:profiles}
+\end{figure}
+
+The algorithm gives numbers, not names. The names were chosen afterwards, by reading what sets each group apart.
+
+\textbf{Farms and securities} (\FarmBanks{} banks). The traditional bank of a rural area: loans to farmers, many bonds,
+deposits of local customers. The typical one has been open for \FarmYears{} years.
+
+\textbf{Home loans} (\HomeBanks{} banks). The typical one lends above all to families that buy a home, and many are
+savings banks, like Washington Mutual. The three largest banks of the country, Bank of America, JPMorgan Chase and
+Citibank, are here too, but for another reason. They do a little of everything and resemble no group closely; this
+center is only the \emph{least distant}, because it too has a low margin and few loans for construction and commercial
+property. Size was not among the characteristics, so the algorithm could not set them apart.
+
+\textbf{Property and construction} (\PropertyBanks{} banks). Loans for buildings to be built and for offices and shops,
+few bonds. They are the ones with the highest margin, and good profits.
+
+\textbf{New banks} (\NewBanks{} banks). A great deal of capital, and losses. The reason is that they have just opened:
+half of them for less than one year. The date of opening was not given to the algorithm: it recognized them from the
+balance sheet.
+
+\textbf{Which characteristics separate the groups most?} For each one we can compute how much of the differences lies
+between the groups: \SeparationHomes{} for home loans, \SeparationProfit{} for profit, \SeparationCapital{} for capital,
+\SeparationCommercialProperty{} for commercial property, \SeparationConstruction{} for construction, only
+\SeparationBadLoans{} for bad loans. Capital and profit owe their place to the new banks. In the other three groups the
+typical capital is almost the same: \FarmCapital{}\%, \HomeCapital{}\% and \PropertyCapital{}\%. For this reason the
+names speak of whom the banks lend to, and not of how much capital they have.
+
+The three banks met so far end up where one would expect. Integrity Bank is \FailedToProperty{} from the center of the
+property group and at least \FailedToFarm{} from the others. United Bank of Iowa is \IowaToFarm{} from the farm group,
+Washington Mutual \MutualToHome{} from the home loans.
+
+\section{Principal components: seeing thirteen dimensions}\label{sec:pca}
+
+Thirteen characteristics cannot be drawn. Many of them, however, move together: whoever lends to builders usually also
+lends for offices, and has few bonds. Principal components \citep{Pearson1901,Hotelling1933} use these links to
+summarize the thirteen axes in a few new ones, losing as little as possible.
+
+They do not form the groups, which come from all thirteen characteristics. They are used to see them and to understand
+what the main differences are.
+
+\subsection{With two characteristics}
+
+Take construction and commercial property, both standardized. Their correlation is \LinkedCorrelation{}: banks with much
+of one tend to have much of the other, and the cloud is stretched along the diagonal (Figure~\ref{fig:pcatwo}). The
+first component is the direction in which it is longest. Here it is the diagonal itself, the sum of the two: \emph{how
+much the bank lends for property}. The second is at a right angle, their difference: \emph{which of the two it prefers}.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.95\textwidth]{two_components}
+\caption{The same banks seen from the old axes and from the new ones. The cloud has only been turned. The points in line at
+the edges are the extreme values brought back to the limits.}
+\label{fig:pcatwo}
+\end{figure}
+
+With two standardized characteristics the calculation can be done by hand. If their correlation is $r$, the banks differ
+by $1 + r$ along the first direction and by $1 - r$ along the second: here \LinkedFirst{} and \LinkedSecond{}, out of a
+total of 2. The first component alone therefore holds \LinkedShare{} of the differences, the second \LinkedOther{}. If
+the correlation were 1, one number would be enough to describe both.
+
+\subsection{In formulas}
+
+Let $Z$ be the table of the standardized data, with $N$ rows (banks) and $p$ columns (characteristics). The correlation
+matrix is
+\[
+  R = \frac{1}{N} Z^{\top} Z .
+\]
+A direction is a vector $v$ of length 1. The position of the banks along it is $Zv$, and their variance is
+$\frac{1}{N}\norm{Zv}^2 = v^{\top} R \, v$. The first component is the direction with the greatest variance:
+\[
+  \max_{v} \; v^{\top} R \, v \quad \text{with} \quad \norm{v} = 1 .
+\]
+Setting to zero the derivative of $v^{\top} R v - \lambda (v^{\top} v - 1)$ gives
+\[
+  R \, v = \lambda \, v .
+\]
+The directions sought are the \emph{eigenvectors} of the correlation matrix: those that the matrix stretches without
+turning. The \emph{eigenvalue} $\lambda$ says by how much, and is exactly the variance along that direction, since
+$v^{\top} R v = \lambda v^{\top} v = \lambda$. The second component is the best direction among those at a right angle
+to the first, and so on. There are thirteen in all and their eigenvalues sum to $p = 13$, so $\lambda_k / p$ is the
+share of the differences held by component $k$.
+
+\subsection{How many are worth keeping}
+
+Even in data made of pure chance some directions would come out a little longer than others. To know how much chance
+alone gives, each characteristic is shuffled among the banks, 200 times, which breaks every link between them. A
+component is kept if it exceeds what is found in 95 shuffles out of 100. This is called \emph{parallel analysis}. Its
+inventor compared the data with the average of random numbers \citep{Horn1965}; shuffling the data themselves
+\citep{BujaEyuboglu1992} and asking for more than the average \citep{Glorfeld1995} are later improvements.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.72\textwidth]{components}
+\caption{Share of the differences held by each component, against what would be found by chance.}
+\label{fig:components}
+\end{figure}
+
+The components that pass are \Kept{}, and together hold \KeptShare{} of the differences. The last one passes by a hair:
+its eigenvalue is \LastKeptValue{} against \LastKeptChance{}, so it should not be given much weight. The first three,
+the ones that can be drawn, hold \ThreeShare{}. More than half of the differences are therefore \emph{not} visible in
+the pictures.
+
+\subsection{What they mean}
+
+Each component is a weighted sum of the thirteen characteristics, and the weights say how to read it
+(Figure~\ref{fig:weights}).
+
+\textbf{Component 1} (\ShareOne{}). On one side construction, commercial property and brokered deposits; on the other
+securities, core deposits and farm loans. It goes from the local bank with many bonds to the one that lends
+for property.
+
+\textbf{Component 2} (\ShareTwo{}). High margin and profit against capital and home loans. The new banks, with much
+capital and losses, are on the low side.
+
+\textbf{Component 3} (\ShareThree{}). Home loans against capital, farm and business loans.
+
+These descriptions are ours, and they are less clear-cut than in other fields. In the stock market, for example, the
+first component usually has a name of its own, the \emph{market}, because almost all the shares move with it. Here no
+component holds more than a fifth of the differences, and each mixes several characteristics.
+
+\subsection{Components and groups are two different things}
+
+It is easy to confuse the four groups with the components, because they appear in the same pictures. They answer two
+different questions (Table~\ref{tab:two}). The groups do \emph{not} come from the components: k-means works on the
+thirteen characteristics and would give the same result if the components had never been computed. That they are four
+and three is a coincidence: three is simply the number of axes that can be drawn.
+
+\begin{table}[!htb]
+\centering
+\small
+\begin{tabular}{lll}
+\toprule
+ & Groups (k-means) & Components \\
+\midrule
+Question & which \emph{banks} are alike? & which \emph{characteristics} move together? \\
+Result & a group for each bank & new axes, with a position for each bank \\
+In the pictures & the colors & the axes \\
+How many & four, chosen in Section~\ref{sec:count} & thirteen; a picture shows three at most \\
+\bottomrule
+\end{tabular}
+\caption{Two methods applied to the same data, independently of each other.}
+\label{tab:two}
+\end{table}
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.62\textwidth]{weights}
+\caption{Weights of the characteristics in the first four components. The sign of a component is arbitrary: what matters
+is which characteristics are on opposite sides.}
+\label{fig:weights}
+\end{figure}
+
+\section{Which banks failed}\label{sec:failures}
+
+Only now do we open the other two tables. The groups were formed with the numbers of 2006; the failures came between
+2007 and 2012.
+
+\begin{table}[!htb]
+\centering
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Group & Banks & Failed & Failure rate & Share of failures & Share of failed assets \\
+\midrule
+Farms and securities & \FarmBanks & \FarmFailed & \FarmRate & \FarmFailedShare & \FarmAssetsShare \\
+Home loans & \HomeBanks & \HomeFailed & \HomeRate & \HomeFailedShare & \HomeAssetsShare \\
+Property and construction & \PropertyBanks & \PropertyFailed & \PropertyRate & \PropertyFailedShare & \PropertyAssetsShare \\
+New banks & \NewBanks & \NewFailed & \NewRate & \NewFailedShare & \NewAssetsShare \\
+\midrule
+All & \Banks & \FateFailed & \FailedShare & 100\% & 100\% \\
+\bottomrule
+\end{tabular}
+\caption{Failures from 2007 to 2012, by the group of 2006.}
+\label{tab:outcomes}
+\end{table}
+
+\textbf{In number of banks, the crisis was about property.} Three failures out of four are in the property and
+construction group. A bank of that group failed about sixteen times as often as one of the farm group.
+
+\textbf{In dollars, it was about homes.} The home loans group has few failures but \HomeAssetsShare{} of the assets of
+the failed banks. About \MutualShare{} of this is a single name: Washington Mutual, with \$\MutualAssets{} billion out
+of \$\FailedAssets{} billion, the largest bank failure in the history of the United States.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\textwidth]{failures}
+\caption{The banks on the first two components: on the left the groups, on the right the banks that failed.}
+\label{fig:failures}
+\end{figure}
+
+\textbf{The usual alarms said little.} In 2006 the typical bank of the property group had good profits, few bad loans
+and a leverage ratio close to that of the others. Only the Tier 1 ratio, which weights the risk, was lower:
+\PropertyTier{}\% against about 15\% in the farm and home groups.
+
+How much did each number say? Take at random, among all the banks studied, one that failed and one that did not. If a
+characteristic said nothing, the bank that failed would have more of it in 50 pairs out of 100. Construction loans were
+higher in the bank that failed in \PairsConstruction{} pairs out of 100. Bad loans were higher in only \PairsBadLoans{},
+profits lower in \PairsProfit{}, the leverage ratio lower in \PairsCapital{}. The Tier 1 ratio, lower in \PairsTier{},
+said something more.
+
+Even inside the group, the banks that later failed had the same leverage ratio as those that did not (\FailedCapital{}\%
+and \OthersCapital{}\%), almost the same profits (\FailedProfit{}\% and \OthersProfit{}\%) and only slightly more bad
+loans (\FailedBadLoans{}\% and \OthersBadLoans{}\%). The difference was elsewhere: twice the construction loans
+(\FailedConstruction{}\% against \OthersConstruction{}\%) and more brokered deposits (\FailedBrokeredDeposits{}\%
+against \OthersBrokeredDeposits{}\%).
+
+Integrity Bank is an example. At the end of 2006 it earned more than the typical bank (\IntegrityProfit{}\%
+against \MiddleProfit{}\%) and had more capital (\IntegrityCapital{}\% against \MiddleCapital{}\%), with 59\% of its
+assets in construction loans. Only its bad loans were already above the norm, \IntegrityBadLoans{}\% against
+\MiddleBadLoans{}\%, but still a small number. It failed on 29 August 2008.
+
+\textbf{What other studies found.} According to the FDIC, most of the banks that failed or got into trouble had too many
+loans for commercial property, and above all for construction, compared with their capital. Among the signs seen before
+the crisis it also lists fast growth, much money from sources other than ordinary deposits, lower capital and a recent
+opening \citep{FDIC2017}.
+
+\citet{ColeWhite2012} study the failures of 2009 with the balance sheets of the five years before. Construction loans,
+commercial property and brokered deposits matter in almost all of those years, capital only in the last two, which
+agrees with what is seen here. In one thing they go further. In their calculation, which weighs many numbers of a bank
+at the same time, profits and bad loans also help years before. Our comparison looks at them one at a time, and may miss
+it.
+
+\section{Would other choices give other groups?}\label{sec:checks}
+
+Every step contains a choice. Table~\ref{tab:checks} changes them one at a time and measures the agreement with the
+groups of this guide, with the same index as in Section~\ref{sec:count}.
+
+\begin{table}[!htb]
+\centering
+\begin{tabular}{lr}
+\toprule
+What changes & Agreement \\
+\midrule
+The \Kept{} components instead of the 13 characteristics & \OnComponents \\
+Extreme values left as they are & \WithoutClipping \\
+Ward's hierarchical method instead of k-means & \Ward \\
+Characteristics not standardized & \WithoutStandardizing \\
+\bottomrule
+\end{tabular}
+\caption{Agreement with the groups of this guide: 1 if they are identical, 0 if they agree only by chance.}
+\label{tab:checks}
+\end{table}
+
+\textbf{Hierarchical clustering} \citep{Ward1963} works the other way round. It starts with each bank on its own and
+joins, one step at a time, the two groups whose union raises the loss least, until four remain. A choice once made is
+never changed. It finds groups of the same kind but with different borders, as expected when there are no clear gaps
+between the groups.
+
+\textbf{The groups of the FDIC.} The FDIC gives every bank a label with fixed rules based on its loans. The agreement
+with ours is partial: \FdicRand{}. Its largest group, commercial lending, has \CommercialBanks{} banks, a failure rate
+of \CommercialRate{} and \CommercialShare{} of the failures. Ours is smaller and more concentrated: \PropertyRate{}.
+
+\textbf{Eight groups.} With the number preferred by the other two measures, the property group splits. One of the pieces
+has \FinerBanks{} banks, those with most construction loans and most brokered deposits, and \FinerRate{} of them failed
+(\FinerFailed{} banks). It is a sharper view, but it was read knowing the failures, and must be taken as a description.
+
+\textbf{A simple rule does better.} Take the \PropertyBanks{} banks with most construction loans, as many as there are
+in the property group: all those above \RuleThreshold{}\% of the assets. They contain \RuleFailures{} of the failures,
+against \PropertyFailed{} for the group. If the only aim were to find the banks at risk, one number would be enough. The
+groups are useful for something else: they describe all the banks at once, without having to know in advance where to
+look.
+
+\section{What this does not say}
+
+\textbf{It is not a forecast.} The groups were formed without the failures, but the characteristics were chosen by
+someone who knows how the crisis went. The danger was not a secret: in January 2006 the supervisors proposed guidelines
+for the banks with many loans for commercial property and construction, and in December they published them
+\citep{FDIC2017}. How serious the consequences would be was much less clear.
+
+\textbf{Being in a risky group is not a sentence.} In the property group almost nine banks out of ten did \emph{not}
+fail.
+
+\textbf{Mergers hide something.} \FateMerged{} banks were bought by or merged with others. Some were healthy, others may
+have been sold just before failing. They are counted among those that did not fail.
+
+\textbf{It is a single day.} The balance sheet of 31 December 2006 says nothing about how fast a bank had grown, nor
+about what it did in 2007.
+
+\textbf{The groups are a convenience.} The banks form a continuous cloud, and the borders could be drawn elsewhere.
+
+\section{Glossary}
+
+\begin{description}
+\setlength{\itemsep}{0.1em}
+\item[Assets] What a bank owns: loans, securities, cash.
+\item[Brokered deposits] Deposits bought through intermediaries. They arrive quickly and leave quickly.
+\item[Capital] The money of the owners, which absorbs the losses before the depositors are touched.
+\item[Center] The average of the banks of a group, also called \emph{centroid}.
+\item[Core deposits] The more stable deposits, of families and small firms.
+\item[Correlation] From $-1$ to 1: how much two characteristics move together.
+\item[Eigenvalue] The variance of the banks along a principal component.
+\item[Eigenvector] The direction of a principal component: a list of weights, one per characteristic.
+\item[Euclidean distance] The ordinary distance between two points, with any number of dimensions.
+\item[Leverage ratio] Capital divided by assets, without weighting the risk.
+\item[Loss] The sum of the squared distances of the banks from the center of their group.
+\item[Margin] Interest received minus interest paid, as a share of the assets that earn interest.
+\item[Median] The value in the middle: half of the banks have more, half less.
+\item[Norm] The length of a vector: the root of the sum of the squares of its numbers.
+\item[Standardize] To express a number as a distance from the average, measured in standard deviations.
+\item[Tier 1 ratio] Capital divided by assets weighted by their risk.
+\item[Variance] The average of the squared distances from the mean: how much the values differ.
+\end{description}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}
